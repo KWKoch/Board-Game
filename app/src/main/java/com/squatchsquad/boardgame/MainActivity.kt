@@ -1,8 +1,7 @@
 package com.squatchsquad.boardgame
 
-import android.content.Intent
-import android.net.Uri
 import android.os.Bundle
+import android.os.SystemClock
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -37,6 +36,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 
 private val BG = Color(0xFF1B1F2A)
 private val GOLD = Color(0xFFE8C547)
@@ -54,49 +56,42 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+private enum class BootStage { CHECKING, REQUIRED, OPTIONAL, READY }
+
 @Composable
 fun AppRoot() {
     val context = LocalContext.current
     val installed = remember { installedVersionCode(context) }
     var gate by remember { mutableStateOf(cachedGate(context)) }
+    var release by remember { mutableStateOf<ReleaseInfo?>(null) }
+    var stage by remember { mutableStateOf(BootStage.CHECKING) }
 
-    // Refresh the minimum version on every launch. Offline just keeps the cached value.
+    // Loading screen: check the minimum version and the latest build together.
     LaunchedEffect(Unit) {
-        val fresh = refreshGate(context)
-        if (fresh != null) gate = fresh
-    }
-
-    if (installed < gate.minVersionCode) {
-        UpdateScreen(gate.updateUrl)
-    } else {
-        GameFlow()
-    }
-}
-
-@Composable
-fun UpdateScreen(url: String) {
-    val context = LocalContext.current
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(BG)
-            .padding(32.dp),
-        verticalArrangement = Arrangement.Center,
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        Text("Update required", color = GOLD, fontSize = 28.sp, fontWeight = FontWeight.Bold)
-        Text(
-            "This version is out of date. Grab the new build to keep playing.",
-            color = CREAM,
-            fontSize = 15.sp,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.padding(vertical = 16.dp)
-        )
-        Button(onClick = {
-            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
-        }) {
-            Text("Update now")
+        val start = SystemClock.elapsedRealtime()
+        val freshGate = coroutineScope {
+            val g = async { refreshGate(context) }
+            val r = async { fetchLatestRelease() }
+            release = r.await()
+            g.await()
         }
+        if (freshGate != null) gate = freshGate
+        val spent = SystemClock.elapsedRealtime() - start
+        if (spent < 1500) delay(1500 - spent)
+
+        val latest = release
+        stage = when {
+            installed < gate.minVersionCode -> BootStage.REQUIRED
+            latest != null && BuildConfig.GIT_SHA != "dev" && latest.sha != BuildConfig.GIT_SHA -> BootStage.OPTIONAL
+            else -> BootStage.READY
+        }
+    }
+
+    when (stage) {
+        BootStage.CHECKING -> LoadingScreen()
+        BootStage.REQUIRED -> UpdateScreen(true, release, gate.updateUrl, onSkip = {})
+        BootStage.OPTIONAL -> UpdateScreen(false, release, gate.updateUrl, onSkip = { stage = BootStage.READY })
+        BootStage.READY -> GameFlow()
     }
 }
 
@@ -123,6 +118,7 @@ fun CivilizationScreen(onPick: (Int) -> Unit) {
     ) {
         Text("Board Game", color = GOLD, fontSize = 32.sp, fontWeight = FontWeight.Bold)
         Text("Pick your people", color = CREAM, fontSize = 16.sp)
+        Text(buildLabel(), color = Color(0xFF8A90A3), fontSize = 11.sp)
 
         CIVILIZATIONS.forEachIndexed { i, civ ->
             val shape = RoundedCornerShape(12.dp)

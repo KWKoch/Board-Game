@@ -56,3 +56,35 @@ suspend fun refreshGate(context: Context): GateInfo? = withContext(Dispatchers.I
         null
     }
 }
+
+// ---- latest build info, read from the "latest" release that CI publishes on every push ----
+
+private const val RELEASE_API = "https://api.github.com/repos/KWKoch/Board-Game/releases/tags/latest"
+
+data class ReleaseInfo(val sha: String, val apkUrl: String, val size: Long)
+
+// The release notes read "Debug build from <7-char sha>". Returns null if offline or unreadable.
+suspend fun fetchLatestRelease(): ReleaseInfo? = withContext(Dispatchers.IO) {
+    try {
+        val conn = URL(RELEASE_API).openConnection() as HttpURLConnection
+        conn.connectTimeout = 4000
+        conn.readTimeout = 4000
+        conn.setRequestProperty("Accept", "application/vnd.github+json")
+        conn.setRequestProperty("User-Agent", "BoardGame-Android")
+        try {
+            if (conn.responseCode != 200) return@withContext null
+            val json = JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
+            val body = json.optString("body", "")
+            val sha = Regex("from ([0-9a-f]{7})").find(body)?.groupValues?.get(1)
+                ?: return@withContext null
+            val assets = json.getJSONArray("assets")
+            if (assets.length() == 0) return@withContext null
+            val a = assets.getJSONObject(0)
+            ReleaseInfo(sha, a.getString("browser_download_url"), a.optLong("size", 0L))
+        } finally {
+            conn.disconnect()
+        }
+    } catch (e: Exception) {
+        null
+    }
+}

@@ -116,25 +116,44 @@ fun BoardScreen(civName: String, onBack: () -> Unit) {
 
 @Composable
 private fun TopBar(game: GameState, modifier: Modifier) {
-    // Reading tick inside this composable is what makes it refresh after every move.
-    @Suppress("UNUSED_VARIABLE")
-    val t = game.tick
     Column(
         modifier = modifier
             .fillMaxWidth()
             .background(PANEL)
-            .padding(horizontal = 12.dp, vertical = 6.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
+            .padding(horizontal = 10.dp, vertical = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(3.dp)
     ) {
+        // Every player: pop on the left, resource counts on the right.
         for (p in game.players) {
-            val extra = if (p.queued > 0) " (+${p.queued} next turn)" else ""
-            Text(
-                "${p.name}: ${p.pop}/$WIN_POP pop$extra",
-                color = p.color,
-                fontSize = 13.sp,
-                fontWeight = FontWeight.Bold
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                val extra = if (p.queued > 0) " +${p.queued}" else ""
+                Text(
+                    "${p.name} ${p.pop}/$WIN_POP$extra",
+                    color = p.color,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    for (r in Resource.values()) {
+                        val color = Terrain.values().first { it.resource == r }.top
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(modifier = Modifier.size(9.dp).background(color))
+                            Text(
+                                " ${p.res[r.ordinal]}",
+                                color = CREAM,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                }
+            }
         }
+        Text(buildLabel(), color = Color(0xFF8A90A3), fontSize = 9.sp)
     }
 }
 

@@ -4,6 +4,16 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+// Short commit hash baked into the build. The release notes carry the same hash, so the app can tell when a newer build exists.
+val gitSha: String = try {
+    val proc = ProcessBuilder("git", "rev-parse", "HEAD").directory(rootDir).redirectErrorStream(true).start()
+    val out = proc.inputStream.bufferedReader().readText().trim()
+    proc.waitFor()
+    if (out.length == 40) out.take(7) else "dev"
+} catch (e: Exception) {
+    "dev"
+}
+
 android {
     namespace = "com.squatchsquad.boardgame"
     compileSdk = 35
@@ -12,8 +22,9 @@ android {
         applicationId = "com.squatchsquad.boardgame"
         minSdk = 26
         targetSdk = 35
-        versionCode = 5
-        versionName = "0.3.1"
+        versionCode = 6
+        versionName = "0.4.0"
+        buildConfigField("String", "GIT_SHA", "\"$gitSha\"")
     }
 
     signingConfigs {
@@ -42,6 +53,7 @@ android {
 
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 }
 

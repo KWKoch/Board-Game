@@ -80,9 +80,10 @@ fun boardLayout(w: Float, h: Float, zoom: Float, pan: Offset): BoardLayout {
 }
 
 class Player(val name: String, val color: Color, val human: Boolean) {
-    val res = IntArray(5)
-    var pop = 0
-    var queued = 0
+    // Observable state so the HUD refreshes whenever these change.
+    val res = mutableStateListOf(0, 0, 0, 0, 0)
+    var pop by mutableStateOf(0)
+    var queued by mutableStateOf(0)
 }
 
 class GameState(seed: Long, civName: String) {
