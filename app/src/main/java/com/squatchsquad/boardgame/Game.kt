@@ -72,10 +72,11 @@ class BoardLayout(val s: Float, val ox: Float, val oy: Float) {
     fun y(uy: Float): Float = oy + s * uy * TILT
 }
 
-fun boardLayout(w: Float, h: Float): BoardLayout {
-    val s = w * 0.92f / (sqrt(3f) * 5f)
+// zoom 1 fits the board to the screen width; pan moves the board center from the screen center.
+fun boardLayout(w: Float, h: Float, zoom: Float, pan: Offset): BoardLayout {
+    val s = w * 0.98f / (sqrt(3f) * 5f) * zoom
     val depth = s * 0.28f
-    return BoardLayout(s, w / 2f, h / 2f - depth / 2f)
+    return BoardLayout(s, w / 2f + pan.x, h * 0.46f + pan.y - depth / 2f)
 }
 
 class Player(val name: String, val color: Color, val human: Boolean) {
@@ -316,9 +317,8 @@ class GameState(seed: Long, civName: String) {
         return out
     }
 
-    fun onTap(off: Offset, w: Float, h: Float) {
+    fun onTap(off: Offset, lay: BoardLayout) {
         if (phase == Phase.OVER) return
-        val lay = boardLayout(w, h)
         var best = -1
         var bd = lay.s * 0.55f
         for (v in validSpots()) {

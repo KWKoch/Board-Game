@@ -5,17 +5,15 @@ import android.graphics.Typeface
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -40,22 +38,92 @@ import kotlin.math.cos
 import kotlin.math.sin
 
 private val BG = Color(0xFF1B1F2A)
+private val PANEL = Color(0xE61B1F2A)
 private val GOLD = Color(0xFFE8C547)
 private val CREAM = Color(0xFFF4F1E8)
+
+private const val START_ZOOM = 1.3f
+private const val MIN_ZOOM = 0.7f
+private const val MAX_ZOOM = 4f
 
 @Composable
 fun BoardScreen(civName: String, onBack: () -> Unit) {
     var seed by remember { mutableStateOf(System.nanoTime()) }
     val game = remember(seed) { GameState(seed, civName) }
-    // Reading tick subscribes this screen to game changes.
-    val tick = game.tick
+    var zoom by remember { mutableStateOf(START_ZOOM) }
+    var pan by remember { mutableStateOf(Offset.Zero) }
 
+    Box(modifier = Modifier.fillMaxSize().background(BG)) {
+        // The board fills the whole screen. Pinch to zoom, drag to pan, double-tap to reset.
+        Canvas(
+            modifier = Modifier
+                .fillMaxSize()
+                .pointerInput(Unit) {
+                    detectTransformGestures { centroid, panChange, zoomChange, _ ->
+                        val w = size.width.toFloat()
+                        val h = size.height.toFloat()
+                        val newZoom = (zoom * zoomChange).coerceIn(MIN_ZOOM, MAX_ZOOM)
+                        val ratio = newZoom / zoom
+                        val cx = w / 2f + pan.x
+                        val cy = h * 0.46f + pan.y
+                        val ncx = centroid.x - (centroid.x - cx) * ratio + panChange.x
+                        val ncy = centroid.y - (centroid.y - cy) * ratio + panChange.y
+                        val px = (ncx - w / 2f).coerceIn(-0.6f * w * newZoom, 0.6f * w * newZoom)
+                        val py = (ncy - h * 0.46f).coerceIn(-0.5f * w * newZoom, 0.5f * w * newZoom)
+                        zoom = newZoom
+                        pan = Offset(px, py)
+                    }
+                }
+                .pointerInput(game) {
+                    detectTapGestures(
+                        onDoubleTap = {
+                            zoom = START_ZOOM
+                            pan = Offset.Zero
+                        },
+                        onTap = { off ->
+                            val lay = boardLayout(size.width.toFloat(), size.height.toFloat(), zoom, pan)
+                            game.onTap(off, lay)
+                        }
+                    )
+                }
+        ) {
+            val lay = boardLayout(size.width, size.height, zoom, pan)
+            drawGame(game, lay)
+        }
+
+        // Top bar: who is at what pop.
+        TopBar(game, modifier = Modifier.align(Alignment.TopCenter))
+
+        // Bottom panel: resources, actions, log.
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .background(PANEL)
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            ResourceRow(game)
+            Controls(game, onNewBoard = {
+                seed = System.nanoTime()
+                zoom = START_ZOOM
+                pan = Offset.Zero
+            }, onBack = onBack)
+            LogView(game)
+        }
+    }
+}
+
+@Composable
+private fun TopBar(game: GameState, modifier: Modifier) {
+    // Reading tick inside this composable is what makes it refresh after every move.
+    @Suppress("UNUSED_VARIABLE")
+    val t = game.tick
     Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(BG)
-            .verticalScroll(rememberScrollState())
-            .padding(12.dp),
+        modifier = modifier
+            .fillMaxWidth()
+            .background(PANEL)
+            .padding(horizontal = 12.dp, vertical = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         for (p in game.players) {
@@ -63,57 +131,52 @@ fun BoardScreen(civName: String, onBack: () -> Unit) {
             Text(
                 "${p.name}: ${p.pop}/$WIN_POP pop$extra",
                 color = p.color,
-                fontSize = 14.sp,
+                fontSize = 13.sp,
                 fontWeight = FontWeight.Bold
             )
         }
+    }
+}
 
-        Canvas(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(400.dp)
-                .pointerInput(game) {
-                    detectTapGestures { off ->
-                        game.onTap(off, size.width.toFloat(), size.height.toFloat())
-                    }
-                }
-        ) {
-            drawGame(game)
-        }
-
-        ResourceRow(game, tick)
-        Controls(game, onNewBoard = { seed = System.nanoTime() }, onBack = onBack)
-
-        Column(modifier = Modifier.padding(top = 8.dp)) {
-            for (line in game.logLines) {
-                Text(line, color = CREAM, fontSize = 12.sp)
+@Composable
+private fun ResourceRow(game: GameState) {
+    @Suppress("UNUSED_VARIABLE")
+    val t = game.tick
+    val res = game.players[0].res
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(bottom = 4.dp),
+        horizontalArrangement = Arrangement.SpaceEvenly
+    ) {
+        for (r in Resource.values()) {
+            val color = Terrain.values().first { it.resource == r }.top
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(modifier = Modifier.size(14.dp).background(color))
+                Text(
+                    " ${r.label} ${res[r.ordinal]}",
+                    color = CREAM,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold
+                )
             }
         }
     }
 }
 
 @Composable
-private fun ResourceRow(game: GameState, @Suppress("UNUSED_PARAMETER") tick: Int) {
-    val res = game.players[0].res
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 6.dp),
-        horizontalArrangement = Arrangement.SpaceEvenly
-    ) {
-        for (r in Resource.values()) {
-            val color = Terrain.values().first { it.resource == r }.top
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Box(modifier = Modifier.size(18.dp).background(color))
-                Text("${res[r.ordinal]}", color = CREAM, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                Text(r.label, color = CREAM, fontSize = 10.sp)
-            }
-        }
+private fun LogView(game: GameState) {
+    @Suppress("UNUSED_VARIABLE")
+    val t = game.tick
+    for (line in game.logLines.take(2)) {
+        Text(line, color = CREAM, fontSize = 11.sp)
     }
 }
 
 @Composable
 private fun Controls(game: GameState, onNewBoard: () -> Unit, onBack: () -> Unit) {
+    @Suppress("UNUSED_VARIABLE")
+    val t = game.tick
     val gap = Arrangement.spacedBy(8.dp)
     when (game.phase) {
         Phase.SETUP -> {
@@ -124,7 +187,7 @@ private fun Controls(game: GameState, onNewBoard: () -> Unit, onBack: () -> Unit
             Button(onClick = { game.humanRoll() }) { Text("Roll dice") }
         }
         Phase.ACTION -> {
-            Text("Last roll: ${game.lastRoll}", color = GOLD, fontSize = 14.sp)
+            Text("Last roll: ${game.lastRoll}", color = GOLD, fontSize = 13.sp)
             Row(horizontalArrangement = gap) {
                 Button(onClick = { game.toggleMode(Mode.BUILD) }) {
                     Text(if (game.mode == Mode.BUILD) "Cancel" else "Build village")
@@ -138,14 +201,14 @@ private fun Controls(game: GameState, onNewBoard: () -> Unit, onBack: () -> Unit
                 Text(
                     "Village: 1 each of Wood, Stone, Fish, Hides. Tap a ring.",
                     color = CREAM,
-                    fontSize = 12.sp
+                    fontSize = 11.sp
                 )
             }
             if (game.mode == Mode.UPGRADE) {
                 Text(
                     "City: 2 each of Fish, Hides, Flint. Tap one of your villages.",
                     color = CREAM,
-                    fontSize = 12.sp
+                    fontSize = 11.sp
                 )
             }
         }
@@ -154,18 +217,17 @@ private fun Controls(game: GameState, onNewBoard: () -> Unit, onBack: () -> Unit
             Text("${w.name} wins!", color = w.color, fontSize = 20.sp, fontWeight = FontWeight.Bold)
         }
     }
-    Row(horizontalArrangement = gap, modifier = Modifier.padding(top = 8.dp)) {
+    Row(horizontalArrangement = gap, modifier = Modifier.padding(top = 4.dp)) {
         Button(onClick = onNewBoard) { Text("New game") }
         Button(onClick = onBack) { Text("Back") }
     }
 }
 
-private fun DrawScope.drawGame(game: GameState) {
+private fun DrawScope.drawGame(game: GameState, lay: BoardLayout) {
     // Reading tick inside the draw block makes the canvas redraw on every change.
     @Suppress("UNUSED_VARIABLE")
     val t = game.tick
 
-    val lay = boardLayout(size.width, size.height)
     val s = lay.s
     val depth = s * 0.28f
 

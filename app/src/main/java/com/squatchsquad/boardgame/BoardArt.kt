@@ -10,7 +10,7 @@ import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
 
-const val TILT = 0.62f
+const val TILT = 0.72f
 
 private fun DrawScope.tri(a: Offset, b: Offset, c: Offset, color: Color) {
     val p = Path().apply {
