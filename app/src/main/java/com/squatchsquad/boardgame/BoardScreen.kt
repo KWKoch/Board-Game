@@ -4,6 +4,7 @@ import android.graphics.Paint
 import android.graphics.Typeface
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -13,6 +14,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -28,79 +31,165 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.text.font.FontWeight
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
-import kotlin.math.sqrt
 
-private const val TILT = 0.62f
+private val BG = Color(0xFF1B1F2A)
+private val GOLD = Color(0xFFE8C547)
+private val CREAM = Color(0xFFF4F1E8)
 
 @Composable
 fun BoardScreen(civName: String, onBack: () -> Unit) {
-    var seed by remember { mutableStateOf(System.currentTimeMillis()) }
-    val board = remember(seed) { buildBoard(seed) }
+    var seed by remember { mutableStateOf(System.nanoTime()) }
+    val game = remember(seed) { GameState(seed, civName) }
+    // Reading tick subscribes this screen to game changes.
+    val tick = game.tick
 
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xFF1B1F2A))
+            .background(BG)
+            .verticalScroll(rememberScrollState())
             .padding(12.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Text("You: $civName", color = Color(0xFFE8C547), fontSize = 18.sp, fontWeight = FontWeight.Bold)
-        Text("Goal: first to 100 pop", color = Color(0xFFF4F1E8), fontSize = 13.sp)
+        for (p in game.players) {
+            val extra = if (p.queued > 0) " (+${p.queued} next turn)" else ""
+            Text(
+                "${p.name}: ${p.pop}/$WIN_POP pop$extra",
+                color = p.color,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Bold
+            )
+        }
 
         Canvas(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(420.dp)
+                .height(400.dp)
+                .pointerInput(game) {
+                    detectTapGestures { off ->
+                        game.onTap(off, size.width.toFloat(), size.height.toFloat())
+                    }
+                }
         ) {
-            drawBoard(board)
+            drawGame(game)
         }
 
-        Legend()
+        ResourceRow(game, tick)
+        Controls(game, onNewBoard = { seed = System.nanoTime() }, onBack = onBack)
 
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.padding(top = 12.dp)) {
-            Button(onClick = { seed = System.nanoTime() }) { Text("New board") }
-            Button(onClick = onBack) { Text("Back") }
-        }
-    }
-}
-
-@Composable
-private fun Legend() {
-    Column(modifier = Modifier.padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        for (t in Terrain.values()) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                    modifier = Modifier
-                        .size(14.dp)
-                        .background(t.top)
-                )
-                Text(
-                    "  ${t.label} gives ${t.resource.label}",
-                    color = Color(0xFFF4F1E8),
-                    fontSize = 12.sp
-                )
+        Column(modifier = Modifier.padding(top = 8.dp)) {
+            for (line in game.logLines) {
+                Text(line, color = CREAM, fontSize = 12.sp)
             }
         }
     }
 }
 
-private fun DrawScope.drawBoard(board: List<Hex>) {
-    val s = size.width * 0.92f / (sqrt(3f) * 5f)
-    val depth = s * 0.28f
-    val ox = size.width / 2f
-    val oy = size.height / 2f - depth / 2f
+@Composable
+private fun ResourceRow(game: GameState, @Suppress("UNUSED_PARAMETER") tick: Int) {
+    val res = game.players[0].res
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 6.dp),
+        horizontalArrangement = Arrangement.SpaceEvenly
+    ) {
+        for (r in Resource.values()) {
+            val color = Terrain.values().first { it.resource == r }.top
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Box(modifier = Modifier.size(18.dp).background(color))
+                Text("${res[r.ordinal]}", color = CREAM, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                Text(r.label, color = CREAM, fontSize = 10.sp)
+            }
+        }
+    }
+}
 
-    val ordered = board.sortedWith(compareBy({ it.r }, { it.q }))
-    for (h in ordered) {
-        val cx = ox + s * sqrt(3f) * (h.q + h.r / 2f)
-        val cy = oy + s * 1.5f * h.r * TILT
-        drawHex(cx, cy, s, depth, h)
+@Composable
+private fun Controls(game: GameState, onNewBoard: () -> Unit, onBack: () -> Unit) {
+    val gap = Arrangement.spacedBy(8.dp)
+    when (game.phase) {
+        Phase.SETUP -> {
+            val placed = game.owner.count { it == 0 }
+            Text("Tap a gold ring to place village ${placed + 1} of 2", color = GOLD, fontSize = 14.sp)
+        }
+        Phase.ROLL -> {
+            Button(onClick = { game.humanRoll() }) { Text("Roll dice") }
+        }
+        Phase.ACTION -> {
+            Text("Last roll: ${game.lastRoll}", color = GOLD, fontSize = 14.sp)
+            Row(horizontalArrangement = gap) {
+                Button(onClick = { game.toggleMode(Mode.BUILD) }) {
+                    Text(if (game.mode == Mode.BUILD) "Cancel" else "Build village")
+                }
+                Button(onClick = { game.toggleMode(Mode.UPGRADE) }) {
+                    Text(if (game.mode == Mode.UPGRADE) "Cancel" else "Upgrade")
+                }
+                Button(onClick = { game.endTurn() }) { Text("End turn") }
+            }
+            if (game.mode == Mode.BUILD) {
+                Text(
+                    "Village: 1 each of Wood, Stone, Fish, Hides. Tap a ring.",
+                    color = CREAM,
+                    fontSize = 12.sp
+                )
+            }
+            if (game.mode == Mode.UPGRADE) {
+                Text(
+                    "City: 2 each of Fish, Hides, Flint. Tap one of your villages.",
+                    color = CREAM,
+                    fontSize = 12.sp
+                )
+            }
+        }
+        Phase.OVER -> {
+            val w = game.players[game.winner]
+            Text("${w.name} wins!", color = w.color, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+        }
+    }
+    Row(horizontalArrangement = gap, modifier = Modifier.padding(top = 8.dp)) {
+        Button(onClick = onNewBoard) { Text("New game") }
+        Button(onClick = onBack) { Text("Back") }
+    }
+}
+
+private fun DrawScope.drawGame(game: GameState) {
+    // Reading tick inside the draw block makes the canvas redraw on every change.
+    @Suppress("UNUSED_VARIABLE")
+    val t = game.tick
+
+    val lay = boardLayout(size.width, size.height)
+    val s = lay.s
+    val depth = s * 0.28f
+
+    val ordered = game.board.indices.sortedWith(compareBy({ game.board[it].r }, { game.board[it].q }))
+    for (i in ordered) {
+        val h = game.board[i]
+        val ux = Math.sqrt(3.0).toFloat() * (h.q + h.r / 2f)
+        val uy = 1.5f * h.r
+        drawHex(lay.x(ux), lay.y(uy), s, depth, h, i)
+    }
+
+    // Buildings, back to front.
+    val built = game.geo.vertices.filter { game.owner[it.id] >= 0 }.sortedBy { it.y }
+    for (v in built) {
+        val color = game.players[game.owner[v.id]].color
+        drawBuilding(Offset(lay.x(v.x), lay.y(v.y)), game.level[v.id], color, s)
+    }
+
+    // Tap targets for whatever the player can do right now.
+    for (id in game.validSpots()) {
+        val v = game.geo.vertices[id]
+        val c = Offset(lay.x(v.x), lay.y(v.y))
+        drawCircle(Color(0x55E8C547), radius = s * 0.22f, center = c)
+        drawCircle(GOLD, radius = s * 0.22f, center = c, style = Stroke(width = 4f))
     }
 }
 
@@ -109,10 +198,9 @@ private fun corner(cx: Float, cy: Float, s: Float, i: Int): Offset {
     return Offset(cx + s * cos(a), cy + s * sin(a) * TILT)
 }
 
-private fun DrawScope.drawHex(cx: Float, cy: Float, s: Float, depth: Float, h: Hex) {
+private fun DrawScope.drawHex(cx: Float, cy: Float, s: Float, depth: Float, h: Hex, idx: Int) {
     val pts = List(6) { corner(cx, cy, s, it) }
 
-    // Side walls: the three corners facing the viewer (i = 0..3 covers 30, 90, 150, 210 degrees).
     for (i in 0..2) {
         val a = pts[i]
         val b = pts[i + 1]
@@ -134,11 +222,12 @@ private fun DrawScope.drawHex(cx: Float, cy: Float, s: Float, depth: Float, h: H
     drawPath(top, h.terrain.top)
     drawPath(top, Color(0x55000000), style = Stroke(width = 2f))
 
-    // Number token
-    val r = s * 0.34f
-    val tokenCenter = Offset(cx, cy)
-    drawCircle(Color(0xFFF1E6C8), radius = r, center = tokenCenter)
-    drawCircle(Color(0x66000000), radius = r, center = tokenCenter, style = Stroke(width = 2f))
+    drawTerrainArt(h.terrain, cx, cy, s, idx)
+
+    val r = s * 0.30f
+    val center = Offset(cx, cy)
+    drawCircle(Color(0xFFF1E6C8), radius = r, center = center)
+    drawCircle(Color(0x66000000), radius = r, center = center, style = Stroke(width = 2f))
 
     val hot = h.token == 6 || h.token == 8
     val paint = Paint().apply {
@@ -150,8 +239,8 @@ private fun DrawScope.drawHex(cx: Float, cy: Float, s: Float, depth: Float, h: H
     }
     drawContext.canvas.nativeCanvas.drawText(
         h.token.toString(),
-        tokenCenter.x,
-        tokenCenter.y + paint.textSize * 0.35f,
+        center.x,
+        center.y + paint.textSize * 0.35f,
         paint
     )
 }
