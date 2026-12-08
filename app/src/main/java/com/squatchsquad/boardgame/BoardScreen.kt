@@ -208,7 +208,7 @@ fun SmallButton(label: String, enabled: Boolean = true, onClick: () -> Unit) {
     Button(
         onClick = onClick,
         enabled = enabled,
-        contentPadding = ButtonDefaults.ContentPadding.let { PaddingValues(horizontal = 12.dp, vertical = 6.dp) }
+        contentPadding = ButtonDefaults.ContentPadding.let { PaddingValues(horizontal = 8.dp, vertical = 6.dp) }
     ) {
         Text(label, fontSize = 13.sp)
     }
@@ -230,7 +230,7 @@ private fun Controls(game: GameState, onTrade: () -> Unit, onNewBoard: () -> Uni
         Phase.ACTION -> {
             Text("Last roll: ${game.lastRoll}", color = GOLD, fontSize = 13.sp)
             Row(horizontalArrangement = gap) {
-                SmallButton(if (game.mode == Mode.BUILD) "Cancel" else "Build village") { game.toggleMode(Mode.BUILD) }
+                SmallButton(if (game.mode == Mode.BUILD) "Cancel" else "Build") { game.toggleMode(Mode.BUILD) }
                 SmallButton(if (game.mode == Mode.UPGRADE) "Cancel" else "Upgrade") { game.toggleMode(Mode.UPGRADE) }
                 SmallButton("Trade") { onTrade() }
                 SmallButton("End turn") { game.endTurn() }
