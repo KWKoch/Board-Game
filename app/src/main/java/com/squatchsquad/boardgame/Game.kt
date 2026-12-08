@@ -26,6 +26,9 @@ val CITY_COST = intArrayOf(0, 0, 2, 2, 2)
 
 private val SETUP_ORDER = intArrayOf(0, 1, 2, 2, 1, 0)
 
+// An AI player's standing offer to the human: they give 1 of `give` for 1 of `want`.
+class Offer(val from: Int, val give: Int, val want: Int)
+
 enum class Phase { SETUP, ROLL, ACTION, OVER }
 enum class Mode { NONE, BUILD, UPGRADE }
 
@@ -101,6 +104,7 @@ class GameState(seed: Long, civName: String) {
     var lastRoll by mutableStateOf(0)
     var winner by mutableStateOf(-1)
     val logLines = mutableStateListOf<String>()
+    var offers by mutableStateOf(listOf<Offer>())
 
     private val rng = Random(seed xor 0x5DEECE66DL)
 
@@ -202,6 +206,7 @@ class GameState(seed: Long, civName: String) {
             phase = Phase.ROLL
             log("Setup done. Roll the dice.")
             startTurn(0)
+            refreshOffers()
         } else if (humanVillagesPlaced() == 1) {
             log("Place your second village.")
         }
@@ -267,6 +272,7 @@ class GameState(seed: Long, civName: String) {
         }
         startTurn(0)
         if (phase != Phase.OVER) phase = Phase.ROLL
+        refreshOffers()
         tick++
     }
 
@@ -294,6 +300,68 @@ class GameState(seed: Long, civName: String) {
             }
             return
         }
+    }
+
+    // ---- trading ----
+
+    // Bank rate for the human. Civilization drawbacks and perks live here.
+    fun bankRate(giveRes: Int): Int {
+        return when (players[0].name) {
+            "Riverfolk" -> if (giveRes == Resource.FISH.ordinal) 3 else 4
+            "Forest Hunters" ->
+                if (giveRes == Resource.HIDES.ordinal || giveRes == Resource.WOOD.ordinal) 4 else 5
+            else -> 4
+        }
+    }
+
+    fun canBankTrade(giveRes: Int, getRes: Int): Boolean =
+        phase == Phase.ACTION && giveRes != getRes && players[0].res[giveRes] >= bankRate(giveRes)
+
+    fun bankTrade(giveRes: Int, getRes: Int) {
+        if (!canBankTrade(giveRes, getRes)) return
+        val rate = bankRate(giveRes)
+        val r = players[0].res
+        r[giveRes] = r[giveRes] - rate
+        r[getRes] = r[getRes] + 1
+        log("Bank trade: $rate ${Resource.values()[giveRes].label} for 1 ${Resource.values()[getRes].label}.")
+        tick++
+    }
+
+    // Each AI offers 1-for-1: it gives what it has the most of and asks for what it has the least of.
+    private fun makeOffer(i: Int): Offer? {
+        val r = players[i].res
+        var give = 0
+        var want = 0
+        for (k in 0..4) {
+            if (r[k] > r[give]) give = k
+            if (r[k] < r[want]) want = k
+        }
+        if (r[give] < 2 || give == want) return null
+        return Offer(i, give, want)
+    }
+
+    private fun refreshOffers() {
+        val list = ArrayList<Offer>()
+        for (i in 1..2) makeOffer(i)?.let { list.add(it) }
+        offers = list
+    }
+
+    fun canAccept(o: Offer): Boolean =
+        phase == Phase.ACTION && players[0].res[o.want] >= 1 && players[o.from].res[o.give] >= 1
+
+    fun acceptOffer(o: Offer) {
+        if (!canAccept(o)) return
+        val me = players[0].res
+        val them = players[o.from].res
+        them[o.give] = them[o.give] - 1
+        me[o.give] = me[o.give] + 1
+        me[o.want] = me[o.want] - 1
+        them[o.want] = them[o.want] + 1
+        log("Traded 1 ${Resource.values()[o.want].label} to ${players[o.from].name} for 1 ${Resource.values()[o.give].label}.")
+        val rest = offers.filter { it.from != o.from }.toMutableList()
+        makeOffer(o.from)?.let { rest.add(it) }
+        offers = rest
+        tick++
     }
 
     // ---- input ----

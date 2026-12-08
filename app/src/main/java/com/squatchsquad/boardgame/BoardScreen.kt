@@ -9,12 +9,16 @@ import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -52,6 +56,7 @@ fun BoardScreen(civName: String, onBack: () -> Unit) {
     val game = remember(seed) { GameState(seed, civName) }
     var zoom by remember { mutableStateOf(START_ZOOM) }
     var pan by remember { mutableStateOf(Offset.Zero) }
+    var showTrade by remember { mutableStateOf(false) }
 
     Box(modifier = Modifier.fillMaxSize().background(BG)) {
         // The board fills the whole screen. Pinch to zoom, drag to pan, double-tap to reset.
@@ -91,8 +96,11 @@ fun BoardScreen(civName: String, onBack: () -> Unit) {
             drawGame(game, lay)
         }
 
-        // Top bar: who is at what pop.
-        TopBar(game, modifier = Modifier.align(Alignment.TopCenter))
+        // Banner ad slot sits at the very top, with the HUD directly under it.
+        Column(modifier = Modifier.align(Alignment.TopCenter)) {
+            BannerPlaceholder()
+            TopBar(game, modifier = Modifier)
+        }
 
         // Bottom panel: resources, actions, log.
         Column(
@@ -100,17 +108,20 @@ fun BoardScreen(civName: String, onBack: () -> Unit) {
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
                 .background(PANEL)
+                .navigationBarsPadding()
                 .padding(horizontal = 12.dp, vertical = 8.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             ResourceRow(game)
-            Controls(game, onNewBoard = {
+            Controls(game, onTrade = { showTrade = true }, onNewBoard = {
                 seed = System.nanoTime()
                 zoom = START_ZOOM
                 pan = Offset.Zero
             }, onBack = onBack)
             LogView(game)
         }
+
+        if (showTrade) TradeDialog(game, onDismiss = { showTrade = false })
     }
 }
 
@@ -193,7 +204,18 @@ private fun LogView(game: GameState) {
 }
 
 @Composable
-private fun Controls(game: GameState, onNewBoard: () -> Unit, onBack: () -> Unit) {
+fun SmallButton(label: String, enabled: Boolean = true, onClick: () -> Unit) {
+    Button(
+        onClick = onClick,
+        enabled = enabled,
+        contentPadding = ButtonDefaults.ContentPadding.let { PaddingValues(horizontal = 12.dp, vertical = 6.dp) }
+    ) {
+        Text(label, fontSize = 13.sp)
+    }
+}
+
+@Composable
+private fun Controls(game: GameState, onTrade: () -> Unit, onNewBoard: () -> Unit, onBack: () -> Unit) {
     @Suppress("UNUSED_VARIABLE")
     val t = game.tick
     val gap = Arrangement.spacedBy(8.dp)
@@ -203,18 +225,15 @@ private fun Controls(game: GameState, onNewBoard: () -> Unit, onBack: () -> Unit
             Text("Tap a gold ring to place village ${placed + 1} of 2", color = GOLD, fontSize = 14.sp)
         }
         Phase.ROLL -> {
-            Button(onClick = { game.humanRoll() }) { Text("Roll dice") }
+            SmallButton("Roll dice") { game.humanRoll() }
         }
         Phase.ACTION -> {
             Text("Last roll: ${game.lastRoll}", color = GOLD, fontSize = 13.sp)
             Row(horizontalArrangement = gap) {
-                Button(onClick = { game.toggleMode(Mode.BUILD) }) {
-                    Text(if (game.mode == Mode.BUILD) "Cancel" else "Build village")
-                }
-                Button(onClick = { game.toggleMode(Mode.UPGRADE) }) {
-                    Text(if (game.mode == Mode.UPGRADE) "Cancel" else "Upgrade")
-                }
-                Button(onClick = { game.endTurn() }) { Text("End turn") }
+                SmallButton(if (game.mode == Mode.BUILD) "Cancel" else "Build village") { game.toggleMode(Mode.BUILD) }
+                SmallButton(if (game.mode == Mode.UPGRADE) "Cancel" else "Upgrade") { game.toggleMode(Mode.UPGRADE) }
+                SmallButton("Trade") { onTrade() }
+                SmallButton("End turn") { game.endTurn() }
             }
             if (game.mode == Mode.BUILD) {
                 Text(
@@ -237,8 +256,8 @@ private fun Controls(game: GameState, onNewBoard: () -> Unit, onBack: () -> Unit
         }
     }
     Row(horizontalArrangement = gap, modifier = Modifier.padding(top = 4.dp)) {
-        Button(onClick = onNewBoard) { Text("New game") }
-        Button(onClick = onBack) { Text("Back") }
+        SmallButton("New game") { onNewBoard() }
+        SmallButton("Back") { onBack() }
     }
 }
 
